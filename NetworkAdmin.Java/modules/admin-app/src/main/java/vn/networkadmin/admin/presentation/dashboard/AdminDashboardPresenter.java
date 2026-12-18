@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 /** Presentation coordinator; executes dashboard use cases off the Swing event thread. */
 public final class AdminDashboardPresenter implements AutoCloseable {
@@ -40,6 +41,10 @@ public final class AdminDashboardPresenter implements AutoCloseable {
             try { return useCases.scan(sessionId, subnet, timeoutMs, 90, TimeUnit.SECONDS); }
             catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
         }, backgroundExecutor);
+    }
+
+    public void setScanProgressListener(BiConsumer<String, Map<String, Object>> listener) {
+        useCases.setScanProgressListener(listener);
     }
 
     public CompletableFuture<Void> cancelScan(String sessionId) {
