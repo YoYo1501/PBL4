@@ -84,6 +84,7 @@ public final class AdminDashboardFrame extends JFrame {
     private final JLabel scanOffline = label("0", AdminTheme.PINK, AdminTheme.METRIC);
     private final JLabel scanDuration = label("--", new Color(217, 119, 6), AdminTheme.METRIC);
     private final JLabel scanResultStatus = label("No scan has been run yet.", AdminTheme.MUTED, AdminTheme.REGULAR);
+    private final JProgressBar scanProgressBar = new JProgressBar();
     private final JLabel monitorCpuValue = label("--", AdminTheme.TEXT, AdminTheme.METRIC);
     private final JLabel monitorRamValue = label("--", AdminTheme.TEXT, AdminTheme.METRIC);
     private final JLabel monitorNetworkValue = label("--", AdminTheme.TEXT, AdminTheme.MEDIUM);
@@ -109,7 +110,6 @@ public final class AdminDashboardFrame extends JFrame {
 
     private final JLabel operationStatus = label("Ready", AdminTheme.MUTED, AdminTheme.REGULAR);
     private final JTextField subnetField = field("Subnet (blank = client local network)");
-    private final JComboBox<String> scanTimeout = new JComboBox<>(new String[]{"500 ms", "800 ms", "1000 ms", "1500 ms"});
     private final JTextField targetField = field("Target IP or hostname");
     private final JTextArea pingOutput = new JTextArea();
     private final JPanel pingOutcomePanel = new RoundedPanel(10, AdminTheme.GREEN_BG, AdminTheme.GREEN_BORDER);
@@ -224,6 +224,7 @@ public final class AdminDashboardFrame extends JFrame {
         setContentPane(buildRoot());
         clientPicker.addActionListener(e -> refreshSelectedClient());
         scanButton.addActionListener(e -> runScan());
+        presenter.setScanProgressListener(this::showScanProgress);
         pingButton.addActionListener(e -> runPing());
         cancelScanButton.setEnabled(false);
         cancelScanButton.addActionListener(e -> cancelScan());
@@ -1579,18 +1580,12 @@ public final class AdminDashboardFrame extends JFrame {
         configuration.add(cardHeader("Scan Configuration", DashboardIcon.Kind.SETTINGS), BorderLayout.NORTH);
         JPanel form = new JPanel(new GridBagLayout());
         form.setOpaque(false);
-        scanTimeout.setFont(AdminTheme.REGULAR);
-        scanTimeout.setBackground(Color.WHITE);
-        scanTimeout.setSelectedItem("800 ms");
         GridBagConstraints f = new GridBagConstraints();
         f.gridy = 0; f.fill = GridBagConstraints.HORIZONTAL; f.weighty = 1; f.insets = new Insets(0, 0, 0, 10);
-        f.gridx = 0; f.weightx = 4; form.add(fieldGroup("Subnet / Network", subnetField), f);
-        f.gridx = 1; f.weightx = 1; form.add(fieldGroup("Method", readonlyField("ICMP + ARP")), f);
-        f.gridx = 2; f.weightx = 1; form.add(fieldGroup("Timeout", scanTimeout), f);
-        f.gridx = 3; f.weightx = 1; form.add(fieldGroup("Workers", readonlyField("32")), f);
+        f.gridx = 0; f.weightx = 1; form.add(fieldGroup("Subnet / Network", subnetField), f);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 18));
         buttons.setOpaque(false); buttons.add(cancelScanButton); buttons.add(scanButton);
-        f.gridx = 4; f.weightx = 0; f.insets = new Insets(0, 4, 0, 0); form.add(buttons, f);
+        f.gridx = 1; f.weightx = 0; f.insets = new Insets(0, 4, 0, 0); form.add(buttons, f);
         configuration.add(form, BorderLayout.CENTER);
         page.add(configuration, BorderLayout.NORTH);
 
@@ -1606,7 +1601,15 @@ public final class AdminDashboardFrame extends JFrame {
         JPanel resultsHeader = new JPanel(new BorderLayout());
         resultsHeader.setOpaque(false);
         resultsHeader.add(cardHeader("Scan Results", DashboardIcon.Kind.SCAN), BorderLayout.WEST);
-        resultsHeader.add(scanResultStatus, BorderLayout.SOUTH);
+        JPanel progressInfo = new JPanel(new BorderLayout(0, 6));
+        progressInfo.setOpaque(false);
+        scanProgressBar.setStringPainted(true);
+        scanProgressBar.setString("Ready");
+        scanProgressBar.setPreferredSize(new Dimension(100, 18));
+        scanProgressBar.setVisible(false);
+        progressInfo.add(scanResultStatus, BorderLayout.NORTH);
+        progressInfo.add(scanProgressBar, BorderLayout.SOUTH);
+        resultsHeader.add(progressInfo, BorderLayout.SOUTH);
         results.add(resultsHeader, BorderLayout.NORTH);
         results.add(table(scanModel, DashboardIcon.Kind.EMPTY_SCAN, "Run a scan to discover network devices."), BorderLayout.CENTER);
 
@@ -1631,11 +1634,8 @@ public final class AdminDashboardFrame extends JFrame {
         form.setOpaque(false);
         GridBagConstraints f = new GridBagConstraints();
         f.gridy = 0; f.fill = GridBagConstraints.HORIZONTAL; f.weighty = 1; f.insets = new Insets(0, 0, 0, 10);
-        f.gridx = 0; f.weightx = 4; form.add(fieldGroup("Target (IP or hostname)", targetField), f);
-        f.gridx = 1; f.weightx = .8; form.add(fieldGroup("Probe Count", readonlyField("4")), f);
-        f.gridx = 2; f.weightx = 1.1; form.add(fieldGroup("Packet Size", readonlyField("Java API default")), f);
-        f.gridx = 3; f.weightx = .9; form.add(fieldGroup("Timeout", readonlyField("1000 ms")), f);
-        f.gridx = 4; f.weightx = 0; f.insets = new Insets(0, 4, 0, 0); form.add(pingButton, f);
+        f.gridx = 0; f.weightx = 1; form.add(fieldGroup("Target (IP or hostname)", targetField), f);
+        f.gridx = 1; f.weightx = 0; f.insets = new Insets(0, 4, 0, 0); form.add(pingButton, f);
         configuration.add(form, BorderLayout.CENTER);
         page.add(configuration, BorderLayout.NORTH);
 
@@ -2756,7 +2756,7 @@ public final class AdminDashboardFrame extends JFrame {
         if (selected == null) return;
         try {
             screenShare.requestViewing(selected.clientId(), selected.sessionId());
-            ScreenViewerFrame viewer = new ScreenViewerFrame(selected.clientName(), selected.clientId(), selected.sessionId(), screenShare, remoteControl);
+            ScreenViewerFrame viewer = new ScreenViewerFrame(selected.clientName(), selected.clientId(), selected.sessionId(), screenShare, remoteControl, chatPresenter);
             viewer.setVisible(true);
         } catch (Exception error) {
             JOptionPane.showMessageDialog(this, rootMessage(error), "Cannot view screen", JOptionPane.WARNING_MESSAGE);
@@ -3009,21 +3009,32 @@ public final class AdminDashboardFrame extends JFrame {
         AdminClientSnapshot selected = selectedClient();
         if (selected == null) return;
         String subnet = subnetField.getText().trim();
-        int timeoutMs = Integer.parseInt(((String) scanTimeout.getSelectedItem()).replace(" ms", ""));
         scanDuration.setText("--");
         scanInProgress = true;
+        scanProgressBar.setIndeterminate(false);
+        scanProgressBar.setMinimum(0);
+        scanProgressBar.setMaximum(100);
+        scanProgressBar.setValue(0);
+        scanProgressBar.setString("0%");
+        scanProgressBar.setVisible(true);
         activeScanSession = selected.sessionId();
         scanResultStatus.setText("Scanning network from " + selected.clientName() + "…");
         cancelScanButton.setEnabled(true);
         setOperationsEnabled(false, "Scanning from " + selected.clientName() + "...");
         long startedAt = System.nanoTime();
-        presenter.scan(selected.sessionId(), subnet, timeoutMs).whenComplete((result, error) -> SwingUtilities.invokeLater(() -> {
+        presenter.scan(selected.sessionId(), subnet).whenComplete((result, error) -> SwingUtilities.invokeLater(() -> {
             if (error == null) {
+                scanProgressBar.setIndeterminate(false);
+                boolean success = Boolean.TRUE.equals(result.get("success"));
+                if (success) scanProgressBar.setValue(scanProgressBar.getMaximum());
+                scanProgressBar.setString(success ? "Scan complete" : "Scan failed");
                 long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
                 scanDuration.setText(String.format(java.util.Locale.ROOT, "%.2f s", elapsedMs / 1000.0));
                 fillLastScan(result);
-                operationStatus.setText(Boolean.TRUE.equals(result.get("success")) ? "Scan completed" : value(result.get("errorMessage")));
+                operationStatus.setText(success ? "Scan completed" : value(result.get("errorMessage")));
             } else {
+                scanProgressBar.setIndeterminate(false);
+                scanProgressBar.setString("Scan stopped");
                 scanResultStatus.setText("Scan failed: " + rootMessage(error));
                 operationStatus.setText("Scan failed: " + rootMessage(error));
             }
@@ -3032,6 +3043,25 @@ public final class AdminDashboardFrame extends JFrame {
             cancelScanButton.setEnabled(false);
             setOperationsEnabled(true, operationStatus.getText());
         }));
+    }
+
+    private void showScanProgress(String sessionId, Map<String, Object> progress) {
+        if (!sessionId.equals(activeScanSession)) return;
+        SwingUtilities.invokeLater(() -> {
+            if (!scanInProgress || !sessionId.equals(activeScanSession)) return;
+            int scanned = numberValue(progress.get("scannedHosts"));
+            int total = Math.max(1, numberValue(progress.get("totalHosts")));
+            String ip = String.valueOf(progress.getOrDefault("currentIpAddress", ""));
+            scanProgressBar.setIndeterminate(false);
+            scanProgressBar.setMaximum(total);
+            scanProgressBar.setValue(Math.min(scanned, total));
+            scanProgressBar.setString(Math.round(scanned * 100.0f / total) + "% — " + scanned + " / " + total + " IPs");
+            scanResultStatus.setText("Đang quét " + ip + " — " + scanned + " / " + total + " IP");
+        });
+    }
+
+    private static int numberValue(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
     }
 
     private void cancelScan() {

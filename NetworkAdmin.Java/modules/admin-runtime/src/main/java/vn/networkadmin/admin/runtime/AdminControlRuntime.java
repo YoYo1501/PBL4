@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 
 /** Admin-side live Client registry and network operation dispatcher. */
 public final class AdminControlRuntime implements AdminDashboardUseCases, ControlServerListener {
@@ -29,6 +30,7 @@ public final class AdminControlRuntime implements AdminDashboardUseCases, Contro
     private final SessionMessageSender sender;
     private final AdminScreenShareMessageHandler screenShareMessages;
     private final AdminControlMessageHandler controlMessages;
+    private volatile BiConsumer<String, Map<String, Object>> scanProgressListener = (sessionId, progress) -> { };
 
     public AdminControlRuntime(ControlServerPort server, ClientSessionStore sessions, SessionMessageSender sender) {
         this(server, sessions, sender, AdminScreenShareMessageHandler.NO_OP, AdminControlMessageHandler.NO_OP);
@@ -181,6 +183,10 @@ public final class AdminControlRuntime implements AdminDashboardUseCases, Contro
         }
     }
 
+    @Override public void setScanProgressListener(BiConsumer<String, Map<String, Object>> listener) {
+        scanProgressListener = listener == null ? (sessionId, progress) -> { } : listener;
+    }
+
     private void update(ClientSession session, java.util.function.Consumer<ClientState> update) {
         ClientState state = clients.get(session.sessionId());
         if (state != null && state.session == session) { update.accept(state); state.lastSeen.set(session.lastSeen()); }
@@ -191,7 +197,10 @@ public final class AdminControlRuntime implements AdminDashboardUseCases, Contro
         if (operation == null || !operation.sessionId.equals(session.sessionId()) || operation.expectedType != message.type()) return;
         ClientState state = clients.get(session.sessionId());
         if (state != null && message.type() == MessageType.SCAN_RESULT) state.lastScan.set(payload);
-        if (message.type() == MessageType.SCAN_RESULT && Boolean.TRUE.equals(payload.get("progress"))) return;
+        if (message.type() == MessageType.SCAN_RESULT && Boolean.TRUE.equals(payload.get("progress"))) {
+            scanProgressListener.accept(session.sessionId(), payload);
+            return;
+        }
         operation.completion.complete(payload);
     }
 

@@ -189,18 +189,19 @@ public final class ClientAgentRuntime implements AutoCloseable, ClientConnection
             Map<?, ?> payload = objectPayload(message);
             subnet = payload.get("subnet") instanceof String s ? s.trim() : "";
             int timeout = payload.get("timeoutMs") instanceof Number n ? n.intValue() : ScanSubnet.DEFAULT_TIMEOUT_MS;
-            if (subnet.isBlank()) subnet = inventory.interfaces().stream().filter(i -> !i.virtual())
-                    .map(NetworkInterfaceInfo::subnet).filter(s -> !s.isBlank()).findFirst()
-                    .orElseThrow(() -> new IllegalStateException("No local IPv4 subnet is available."));
+            boolean automaticSubnet = subnet.isBlank();
+            if (automaticSubnet) subnet = defaultScanSubnet();
             ScanSubnet normalized = ScanSubnet.parse(subnet).orElseThrow(() -> new IllegalArgumentException(ScanSubnet.HELP));
             boolean locallyManaged = inventory.interfaces().stream().filter(info -> !info.virtual())
                     .map(NetworkInterfaceInfo::subnet).map(ScanSubnet::parse).flatMap(java.util.Optional::stream)
                     .anyMatch(local -> local.contains(normalized));
-            if (!locallyManaged) throw new IllegalArgumentException("Scan range must be inside a non-virtual Client network interface subnet.");
+            // The automatic /24 fallback may be a valid slice of a wider local subnet (/16–/22),
+            // whose prefix is intentionally outside ScanSubnet's user-entered scan limits.
+            if (!locallyManaged && !automaticSubnet)
+                throw new IllegalArgumentException("Scan range must be inside a non-virtual Client network interface subnet.");
             String scanSubnet = normalized.toString();
             List<NetworkDevice> devices = scanner.scan(scanSubnet, timeout, progress -> {
-                if (progress.scannedHosts() % 10 == 0 || progress.scannedHosts() == progress.totalHosts())
-                    sendScanProgress(connection, message.requestId(), scanSubnet, progress);
+                sendScanProgress(connection, message.requestId(), scanSubnet, progress);
             }, task.cancellation);
             sendScanResult(connection, message.requestId(), true, normalized.toString(), "", devices);
         } catch (java.util.concurrent.CancellationException ex) {
@@ -209,6 +210,19 @@ public final class ClientAgentRuntime implements AutoCloseable, ClientConnection
             Thread.currentThread().interrupt(); sendScanResult(connection, message.requestId(), false, subnet, "Scan canceled.", List.of());
         } catch (Exception ex) { sendScanResult(connection, message.requestId(), false, subnet, "Scan failed: " + ex.getMessage(), List.of()); }
         finally { activeScan.compareAndSet(task, null); }
+    }
+
+    private String defaultScanSubnet() {
+        List<NetworkInterfaceInfo> localInterfaces = inventory.interfaces().stream()
+                .filter(info -> !info.virtual()).toList();
+        String supportedSubnet = localInterfaces.stream().map(NetworkInterfaceInfo::subnet)
+                .filter(value -> ScanSubnet.parse(value).isPresent()).findFirst().orElse(null);
+        if (supportedSubnet != null) return supportedSubnet;
+        return localInterfaces.stream().map(NetworkInterfaceInfo::ipAddress)
+                .filter(ip -> ip != null && ip.matches("\\d{1,3}(\\.\\d{1,3}){3}"))
+                .map(ip -> ip.substring(0, ip.lastIndexOf('.')) + ".0/24")
+                .filter(value -> ScanSubnet.parse(value).isPresent()).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No local IPv4 subnet suitable for scanning is available."));
     }
 
     private void cancelScan(ClientControlChannel source, MessageEnvelope message) {
