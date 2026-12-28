@@ -73,23 +73,53 @@ class ClientScreenShareServiceTest {
         } finally { h.close(); }
     }
 
+    @Test void screenShareSlowsDownAndRecoversWhenSenderBecomesFaster() throws Exception {
+        Harness h = new Harness(true, true);
+        try {
+            h.sendDelayMs.set(150);
+            h.service.handle(h.control, h.request());
+            assertTrue(h.control.consentSent.await(2, TimeUnit.SECONDS));
+            h.service.handle(h.control, new MessageEnvelope(MessageType.SCREEN_CHANNEL_READY, "request-1",
+                    Map.of("clientId", "client-1", "sessionId", "session-1", "token", "one-time",
+                            "host", "127.0.0.1", "port", 5001)));
+            assertTrue(h.frameSent.await(3, TimeUnit.SECONDS));
+            awaitFps(h.service, 6);
+            h.sendDelayMs.set(0);
+            awaitFps(h.service, 12);
+            assertTrue(h.view.stopAction != null);
+            h.view.stopAction.run();
+            assertTrue(h.sender.closed.await(2, TimeUnit.SECONDS));
+            assertEquals(0, h.service.currentCaptureFps());
+        } finally { h.close(); }
+    }
+
+    private static void awaitFps(ClientScreenShareService service, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        while (service.currentCaptureFps() != expected && System.nanoTime() < deadline)
+            Thread.sleep(25);
+        assertEquals(expected, service.currentCaptureFps(), "Expected adaptive FPS to reach target.");
+    }
+
+
     private static final class Harness {
         final FakeControl control = new FakeControl();
         final FakeView view;
         final AtomicInteger captures = new AtomicInteger();
+        final AtomicInteger sendDelayMs = new AtomicInteger();
         final CountDownLatch frameSent = new CountDownLatch(1);
         final ExecutorService workers = Executors.newSingleThreadExecutor();
         final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
         final ClientScreenShareService service;
         volatile FakeSender sender;
-        Harness(boolean consent) {
+        Harness(boolean consent) { this(consent, false); }
+        Harness(boolean consent, boolean moving) {
             view = new FakeView(consent);
             service = new ClientScreenShareService("client-1", "Test Client", "unused-fingerprint", view,
-                    () -> { captures.incrementAndGet(); return new CapturedFrame(2, 2,
-                            new int[]{0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff}); },
+                    () -> { int count = captures.incrementAndGet(); return new CapturedFrame(2, 2,
+                            new int[]{moving ? (0xff000000 | count) : 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff}); },
                     new AtomicLatestFrameStore(), new EncodeScreenFrame(new ImageIoJpegEncoder(), 0.7f),
                     (host, port, request, client, session, token) -> {
-                        sender = new FakeSender(frameSent); return sender;
+                        sender = new FakeSender(frameSent, sendDelayMs); return sender;
                     }, scheduler, workers);
         }
         MessageEnvelope request() {
@@ -119,8 +149,15 @@ class ClientScreenShareServiceTest {
         final CountDownLatch closed = new CountDownLatch(1);
         final CountDownLatch frameSent;
         volatile ScreenFramePacket lastFrame;
-        FakeSender(CountDownLatch frameSent) { this.frameSent = frameSent; }
-        @Override public void send(ScreenFramePacket frame) { lastFrame = frame; frameSent.countDown(); }
+        final AtomicInteger sendDelayMs;
+        FakeSender(CountDownLatch frameSent, AtomicInteger sendDelayMs) {
+            this.frameSent = frameSent; this.sendDelayMs = sendDelayMs;
+        }
+        @Override public void send(ScreenFramePacket frame) throws IOException {
+            try { Thread.sleep(sendDelayMs.get()); }
+            catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IOException(ex); }
+            lastFrame = frame; frameSent.countDown();
+        }
         @Override public void close() { closed.countDown(); }
     }
 
