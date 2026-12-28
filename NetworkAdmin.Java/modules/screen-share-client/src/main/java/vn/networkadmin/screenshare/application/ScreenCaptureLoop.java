@@ -14,7 +14,7 @@ public final class ScreenCaptureLoop implements AutoCloseable {
     private final LatestFrameStore latestFrameStore;
     private final ScheduledExecutorService scheduler;
     private final Consumer<RuntimeException> errorHandler;
-    private final long intervalNanos;
+    private volatile int framesPerSecond;
     private ScheduledFuture<?> captureTask;
     private boolean closed;
 
@@ -25,25 +25,43 @@ public final class ScreenCaptureLoop implements AutoCloseable {
         this.latestFrameStore = Objects.requireNonNull(latestFrameStore, "latestFrameStore");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.errorHandler = Objects.requireNonNull(errorHandler, "errorHandler");
+        setFramesPerSecond(framesPerSecond);
+    }
+
+    public void setFramesPerSecond(int framesPerSecond) {
         if (framesPerSecond < 1 || framesPerSecond > 60) {
             throw new IllegalArgumentException("Capture FPS must be in the range 1 to 60.");
         }
-        this.intervalNanos = TimeUnit.SECONDS.toNanos(1) / framesPerSecond;
+        this.framesPerSecond = framesPerSecond;
     }
+
+    public int framesPerSecond() { return framesPerSecond; }
 
     public synchronized void start() {
         if (closed) throw new IllegalStateException("Capture loop has already been closed.");
         if (captureTask != null && !captureTask.isCancelled()) return;
-        captureTask = scheduler.scheduleAtFixedRate(this::captureLatest, 0, intervalNanos,
-                TimeUnit.NANOSECONDS);
+        captureTask = scheduler.schedule(this::captureLatest, 0, TimeUnit.NANOSECONDS);
     }
 
     private void captureLatest() {
+        long start = System.nanoTime();
         try {
-            latestFrameStore.publish(capturePort.capture());
+            var frame = capturePort.capture();
+            synchronized (this) {
+                if (!closed) latestFrameStore.publish(frame);
+            }
         } catch (RuntimeException failure) {
             try { errorHandler.accept(failure); }
             catch (RuntimeException ignored) { /* A logging failure must not stop future captures. */ }
+        } finally {
+            synchronized (this) {
+                if (!closed) {
+                    long interval = TimeUnit.SECONDS.toNanos(1) / framesPerSecond;
+                    long remaining = Math.max(0, interval - (System.nanoTime() - start));
+                    if (!scheduler.isShutdown())
+                        captureTask = scheduler.schedule(this::captureLatest, remaining, TimeUnit.NANOSECONDS);
+                }
+            }
         }
     }
 

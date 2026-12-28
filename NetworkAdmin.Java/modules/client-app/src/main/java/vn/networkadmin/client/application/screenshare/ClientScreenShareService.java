@@ -100,10 +100,10 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
     private void start(Share share) {
         try {
             share.sender = senderFactory.connect(share.host, share.port, share.requestId, clientId, share.sessionId, share.token);
-            share.captureLoop = new ScreenCaptureLoop(capture, frames, scheduler, 12,
+            share.captureLoop = new ScreenCaptureLoop(capture, frames, scheduler, share.adaptiveRate.fps(),
                     error -> System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "Screen capture failed.", error));
             share.captureLoop.start();
-            share.senderTask = scheduler.scheduleWithFixedDelay(() -> sendLatest(share), 0, 33, TimeUnit.MILLISECONDS);
+            share.senderTask = scheduler.scheduleWithFixedDelay(() -> sendLatest(share), 0, AdaptiveFrameRateController.POLL_DELAY_MS, TimeUnit.MILLISECONDS);
             view.sharingStarted(() -> stop(share.control, share.requestId, "Stopped by Client user.", true));
         } catch (Exception error) {
             stop(share.control, share.requestId, "Could not start screen sharing: " + error.getMessage(), true);
@@ -115,18 +115,37 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
         Optional<CapturedFrameSnapshot> snapshot = frames.readAfter(share.captureSequence);
         if (snapshot.isEmpty()) return;
         CapturedFrameSnapshot latest = snapshot.get();
+        long skipped = share.previous == null ? 0 : Math.max(0, latest.sequence() - share.captureSequence - 1);
         share.captureSequence = latest.sequence();
         CapturedFrame frame = latest.frame();
         try {
+            long started = System.nanoTime();
             var packet = encoder.execute(frame, share.previous, share.frameSequence);
             share.previous = frame;
             if (packet.isPresent()) {
                 share.sender.send(packet.get());
                 share.frameSequence++;
+                long processing = System.nanoTime() - started;
+                int previousFps = share.adaptiveRate.fps();
+                int nextFps = share.adaptiveRate.observe(processing, skipped);
+                if (nextFps != previousFps && !share.closed.get()) {
+                    share.captureLoop.setFramesPerSecond(nextFps);
+                    System.getLogger(getClass().getName()).log(System.Logger.Level.INFO,
+                            "Adaptive FPS: " + previousFps + " -> " + nextFps
+                                    + " (encode/send " + TimeUnit.NANOSECONDS.toMillis(processing)
+                                    + " ms, skipped captures " + skipped + ")");
+                }
             }
         } catch (Exception error) {
             stop(share.control, share.requestId, "Screen frame transport failed: " + error.getMessage(), true);
         }
+    }
+
+    /** Current capture target for diagnostics; zero means not streaming. */
+    int currentCaptureFps() {
+        Share share = current.get();
+        return share != null && share.captureLoop != null && !share.closed.get()
+                ? share.captureLoop.framesPerSecond() : 0;
     }
 
     public void connectionChanged(boolean connected) { view.connectionChanged(connected); }
@@ -185,6 +204,7 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
         final ClientControlChannel control;
         final String requestId, sessionId, host, token;
         final int port;
+        final AdaptiveFrameRateController adaptiveRate = new AdaptiveFrameRateController();
         final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
         volatile boolean consent;
         volatile long captureSequence, frameSequence;
