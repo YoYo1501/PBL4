@@ -94,7 +94,7 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
         if (share == null || share.closed.get() || !share.consent || share.control != source
                 || !share.requestId.equals(message.requestId()) || !share.sessionId.equals(string(data.get("sessionId")))
                 || !clientId.equals(string(data.get("clientId"))) || !share.token.equals(string(data.get("token")))) return;
-        workers.execute(() -> start(share));
+        if (share.started.compareAndSet(false, true)) workers.execute(() -> start(share));
     }
 
     private void start(Share share) {
@@ -120,10 +120,13 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
         CapturedFrame frame = latest.frame();
         try {
             long started = System.nanoTime();
-            var packet = encoder.execute(frame, share.previous, share.frameSequence);
+            boolean periodicFull = share.sender.requiresPeriodicFullFrame()
+                    && (share.lastFullNanos == 0 || started - share.lastFullNanos >= TimeUnit.SECONDS.toNanos(1));
+            var packet = encoder.execute(frame, periodicFull ? null : share.previous, share.frameSequence);
             share.previous = frame;
             if (packet.isPresent()) {
                 share.sender.send(packet.get());
+                if (packet.get().fullFrame()) share.lastFullNanos = started;
                 share.frameSequence++;
                 long processing = System.nanoTime() - started;
                 int previousFps = share.adaptiveRate.fps();
@@ -206,6 +209,8 @@ public final class ClientScreenShareService implements ClientScreenShareMessageH
         final int port;
         final AdaptiveFrameRateController adaptiveRate = new AdaptiveFrameRateController();
         final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+        volatile long lastFullNanos;
         volatile boolean consent;
         volatile long captureSequence, frameSequence;
         volatile CapturedFrame previous;
