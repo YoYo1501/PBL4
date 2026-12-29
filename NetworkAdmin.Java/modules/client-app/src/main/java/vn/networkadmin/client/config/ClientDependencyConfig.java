@@ -12,7 +12,7 @@ import vn.networkadmin.client.application.remoteadministration.RemoteAdministrat
 import vn.networkadmin.client.infrastructure.remoteadministration.WindowsRemoteAdministrationAdapter;
 import vn.networkadmin.client.application.remotecontrol.RemoteControlClientView;
 import vn.networkadmin.client.infrastructure.remotecontrol.AwtRemoteInputAdapter;
-import vn.networkadmin.client.infrastructure.screenshare.PinnedTlsScreenFrameSenderFactory;
+import vn.networkadmin.client.infrastructure.screenshare.UdpScreenFrameSenderFactory;
 import vn.networkadmin.network.application.NetworkScanner;
 import vn.networkadmin.network.infrastructure.JavaPingAdapter;
 import vn.networkadmin.network.infrastructure.SystemNetworkInventoryAdapter;
@@ -68,7 +68,7 @@ public final class ClientDependencyConfig implements AutoCloseable {
         this.screenShare = new ClientScreenShareService(clientId, clientName, fingerprint, screenShareView,
                 new AwtScreenCaptureAdapter(), new AtomicLatestFrameStore(),
                 new EncodeScreenFrame(new ImageIoJpegEncoder(), 0.72f),
-                new PinnedTlsScreenFrameSenderFactory(fingerprint), screenScheduler, screenWorkers);
+                new UdpScreenFrameSenderFactory(), screenScheduler, screenWorkers);
         this.inputWorkers = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
                 new java.util.concurrent.ArrayBlockingQueue<>(256), task -> {
                     Thread thread = new Thread(task, "client-remote-input"); thread.setDaemon(true); return thread;

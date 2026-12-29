@@ -11,7 +11,7 @@ import vn.networkadmin.admin.presentation.dashboard.AdminDashboardPresenter;
 import vn.networkadmin.admin.application.screenshare.AdminScreenShareCoordinator;
 import vn.networkadmin.admin.application.screenshare.AdminScreenShareUseCases;
 import vn.networkadmin.admin.application.screenshare.ScreenFrameDataEvents;
-import vn.networkadmin.admin.infrastructure.screenshare.ScreenFrameDataServer;
+import vn.networkadmin.admin.infrastructure.screenshare.UdpScreenFrameDataServer;
 import vn.networkadmin.admin.infrastructure.screenshare.LocalScreenFrameDataEvents;
 import vn.networkadmin.screenshare.server.application.ApplyScreenFrame;
 import vn.networkadmin.screenshare.server.infrastructure.ImageIoJpegDecoder;
@@ -50,7 +50,7 @@ public final class AdminDependencyConfig implements AutoCloseable {
         this.sessions = new ClientSessionRegistry();
         this.controlServer = new TcpControlServer(tlsContext, options, sessions, connectionWorkers, heartbeatMonitor);
         ScreenFrameDataEvents dataEvents = new LocalScreenFrameDataEvents();
-        var dataServer = new ScreenFrameDataServer(tlsContext, options.bindAddress(), screenPort, dataEvents);
+        var dataServer = new UdpScreenFrameDataServer(options.bindAddress(), screenPort, dataEvents);
         int activeScreenPort = dataServer.start();
         this.screenShare = new AdminScreenShareCoordinator(sessions, controlServer, dataServer,
                 new ApplyScreenFrame(new ImageIoJpegDecoder()), screenShareScheduler, screenHost, activeScreenPort,
